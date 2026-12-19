@@ -32,9 +32,21 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+const vercelOrigins = [
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+  process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : '',
+].filter(Boolean);
+
 export const env = {
   ...parsed.data,
-  CORS_ORIGINS: parsed.data.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  CORS_ORIGINS: Array.from(
+    new Set([
+      ...parsed.data.CORS_ORIGIN.split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+      ...vercelOrigins,
+    ])
+  ),
 };
