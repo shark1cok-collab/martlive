@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Environment variables (keep .env.example files tracked)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Build outputs
+dist/
+server/dist/
+client/dist/
+
+# Logs & caches
+*.log
+npm-debug.log*
+.vite/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
