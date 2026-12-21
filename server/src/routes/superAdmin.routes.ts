@@ -15,6 +15,8 @@ import { validateBody, validateParams, validateQuery } from '../middleware/valid
 import { ApiError, asyncHandler } from '../middleware/errorHandler';
 import { createAdminSchema, suspendUserSchema, updateAdminSchema } from '../validators/user';
 import {
+  adminCreateInvestmentSchema,
+  adminUpdateInvestmentSchema,
   createPackageSchema,
   updateInvestmentStatusSchema,
   updatePackageSchema,
@@ -22,6 +24,7 @@ import {
 } from '../validators/financial';
 import { paginationQuerySchema, uuidParamSchema } from '../validators/common';
 import { logAuditAction } from '../utils/audit';
+import { calculateExpectedReturn } from '../utils/money';
 import {
   isBcryptHash,
   parseBooleanFlag,
@@ -382,6 +385,212 @@ router.patch(
     });
 
     res.json({ withdrawal: updated });
+  })
+);
+
+const ENRICHED_INVESTMENT_SELECT = `
+  SELECT i.id, i.user_id, u.name AS user_name, u.email AS user_email,
+         i.package_id, i.package_name, i.initial_deposit, i.roi_percent,
+         i.expected_return, i.start_date, i.end_date, i.days_left,
+         i.is_matured, i.status, i.created_at
+  FROM investments_with_days_left i
+  JOIN users u ON u.id = i.user_id
+`;
+
+router.post(
+  '/investments',
+  validateBody(adminCreateInvestmentSchema),
+  asyncHandler(async (req, res) => {
+    const {
+      user_id,
+      package_id,
+      package_name,
+      initial_deposit,
+      roi_percent,
+      expected_return,
+      start_date,
+      end_date,
+      status,
+    } = req.body;
+
+    const userRes = await query(`SELECT id FROM users WHERE id = $1 LIMIT 1`, [user_id]);
+    if (userRes.rows.length === 0) {
+      throw new ApiError(404, 'Selected user not found.');
+    }
+
+    const cleanPackageId = package_id ? package_id : null;
+    if (cleanPackageId) {
+      const pkgRes = await query(`SELECT id FROM packages WHERE id = $1 LIMIT 1`, [cleanPackageId]);
+      if (pkgRes.rows.length === 0) {
+        throw new ApiError(404, 'Selected package not found.');
+      }
+    }
+
+    const startMs = Date.parse(start_date);
+    const endMs = Date.parse(end_date);
+    if (endMs < startMs) {
+      throw new ApiError(400, 'End date must be on or after the start date.');
+    }
+
+    const finalExpectedReturn =
+      expected_return ?? calculateExpectedReturn(initial_deposit, roi_percent);
+
+    const inserted = await query<{ id: string }>(
+      `INSERT INTO investments (
+         user_id, package_id, package_name, initial_deposit, roi_percent,
+         expected_return, start_date, end_date, status
+       )
+       VALUES ($1, $2, $3, $4::NUMERIC(14,2), $5::NUMERIC(6,2), $6::NUMERIC(14,2), $7::TIMESTAMPTZ, $8::TIMESTAMPTZ, $9)
+       RETURNING id`,
+      [
+        user_id,
+        cleanPackageId,
+        package_name,
+        initial_deposit,
+        roi_percent,
+        finalExpectedReturn,
+        new Date(startMs).toISOString(),
+        new Date(endMs).toISOString(),
+        status,
+      ]
+    );
+
+    const enrichedRes = await query(`${ENRICHED_INVESTMENT_SELECT} WHERE i.id = $1 LIMIT 1`, [
+      inserted.rows[0].id,
+    ]);
+
+    await logAuditAction({
+      actorId: req.user!.id,
+      action: 'INVESTMENT_CREATED',
+      tableName: 'investments',
+      recordId: inserted.rows[0].id,
+      details: {
+        user_id,
+        package_id: cleanPackageId,
+        package_name,
+        initial_deposit,
+        roi_percent,
+        expected_return: finalExpectedReturn,
+        start_date: new Date(startMs).toISOString(),
+        end_date: new Date(endMs).toISOString(),
+        status,
+      },
+    });
+
+    res.status(201).json({ investment: enrichedRes.rows[0] });
+  })
+);
+
+router.patch(
+  '/investments/:id',
+  validateParams(uuidParamSchema),
+  validateBody(adminUpdateInvestmentSchema),
+  asyncHandler(async (req, res) => {
+    const invId = req.params.id;
+    const existingRes = await query(`SELECT * FROM investments WHERE id = $1 LIMIT 1`, [invId]);
+    if (existingRes.rows.length === 0) {
+      throw new ApiError(404, 'Investment not found.');
+    }
+
+    const curr = existingRes.rows[0];
+    const nextUserId = req.body.user_id ?? curr.user_id;
+    if (req.body.user_id && req.body.user_id !== curr.user_id) {
+      const userRes = await query(`SELECT id FROM users WHERE id = $1 LIMIT 1`, [nextUserId]);
+      if (userRes.rows.length === 0) {
+        throw new ApiError(404, 'Selected user not found.');
+      }
+    }
+
+    const nextPackageId =
+      req.body.package_id !== undefined
+        ? req.body.package_id || null
+        : curr.package_id;
+    if (nextPackageId && nextPackageId !== curr.package_id) {
+      const pkgRes = await query(`SELECT id FROM packages WHERE id = $1 LIMIT 1`, [nextPackageId]);
+      if (pkgRes.rows.length === 0) {
+        throw new ApiError(404, 'Selected package not found.');
+      }
+    }
+
+    const nextPackageName = req.body.package_name ?? curr.package_name;
+    const nextDeposit = req.body.initial_deposit ?? String(curr.initial_deposit);
+    const nextRoi = req.body.roi_percent ?? String(curr.roi_percent);
+
+    const depositOrRoiChanged =
+      req.body.initial_deposit !== undefined || req.body.roi_percent !== undefined;
+    const nextExpectedReturn =
+      req.body.expected_return !== undefined
+        ? req.body.expected_return
+        : depositOrRoiChanged
+          ? calculateExpectedReturn(nextDeposit, nextRoi)
+          : String(curr.expected_return);
+
+    const nextStartDate = req.body.start_date
+      ? new Date(Date.parse(req.body.start_date)).toISOString()
+      : new Date(curr.start_date).toISOString();
+    const nextEndDate = req.body.end_date
+      ? new Date(Date.parse(req.body.end_date)).toISOString()
+      : new Date(curr.end_date).toISOString();
+
+    if (Date.parse(nextEndDate) < Date.parse(nextStartDate)) {
+      throw new ApiError(400, 'End date must be on or after the start date.');
+    }
+
+    const nextStatus = req.body.status ?? curr.status;
+
+    await query(
+      `UPDATE investments
+       SET user_id = $1,
+           package_id = $2,
+           package_name = $3,
+           initial_deposit = $4::NUMERIC(14,2),
+           roi_percent = $5::NUMERIC(6,2),
+           expected_return = $6::NUMERIC(14,2),
+           start_date = $7::TIMESTAMPTZ,
+           end_date = $8::TIMESTAMPTZ,
+           status = $9
+       WHERE id = $10`,
+      [
+        nextUserId,
+        nextPackageId,
+        nextPackageName,
+        nextDeposit,
+        nextRoi,
+        nextExpectedReturn,
+        nextStartDate,
+        nextEndDate,
+        nextStatus,
+        invId,
+      ]
+    );
+
+    const enrichedRes = await query(`${ENRICHED_INVESTMENT_SELECT} WHERE i.id = $1 LIMIT 1`, [
+      invId,
+    ]);
+
+    await logAuditAction({
+      actorId: req.user!.id,
+      action: 'INVESTMENT_UPDATED',
+      tableName: 'investments',
+      recordId: invId,
+      details: {
+        previous: {
+          user_id: curr.user_id,
+          package_id: curr.package_id,
+          package_name: curr.package_name,
+          initial_deposit: curr.initial_deposit,
+          roi_percent: curr.roi_percent,
+          expected_return: curr.expected_return,
+          start_date: curr.start_date,
+          end_date: curr.end_date,
+          status: curr.status,
+        },
+        updated: req.body,
+        effective_expected_return: nextExpectedReturn,
+      },
+    });
+
+    res.json({ investment: enrichedRes.rows[0] });
   })
 );
 

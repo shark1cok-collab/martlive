@@ -7,6 +7,20 @@ const moneyStringSchema = z
     message: 'Amount must be a positive number with up to 2 decimal places',
   });
 
+const roiPercentSchema = z
+  .union([z.string(), z.number()])
+  .transform((val) => String(val).trim())
+  .refine((val) => /^\d+(\.\d{1,2})?$/.test(val) && Number(val) > 0 && Number(val) <= 1000, {
+    message: 'ROI percent must be between 0.01 and 1000',
+  });
+
+const isoDateStringSchema = z
+  .string()
+  .trim()
+  .refine((val) => !Number.isNaN(Date.parse(val)), {
+    message: 'Invalid date/time format',
+  });
+
 export const createInvestmentSchema = z.object({
   package_id: z.string().uuid('Invalid package ID'),
   amount: moneyStringSchema,
@@ -14,6 +28,30 @@ export const createInvestmentSchema = z.object({
 
 export const updateInvestmentStatusSchema = z.object({
   status: z.enum(['pending', 'active', 'completed', 'cancelled']),
+});
+
+export const adminCreateInvestmentSchema = z.object({
+  user_id: z.string().uuid('Please select a valid user'),
+  package_id: z.string().uuid('Invalid package ID').optional().nullable().or(z.literal('')),
+  package_name: z.string().trim().min(1, 'Package name is required').max(80),
+  initial_deposit: moneyStringSchema,
+  roi_percent: roiPercentSchema,
+  expected_return: moneyStringSchema.optional(),
+  start_date: isoDateStringSchema,
+  end_date: isoDateStringSchema,
+  status: z.enum(['pending', 'active', 'completed', 'cancelled']).default('active'),
+});
+
+export const adminUpdateInvestmentSchema = z.object({
+  user_id: z.string().uuid('Please select a valid user').optional(),
+  package_id: z.string().uuid('Invalid package ID').optional().nullable().or(z.literal('')),
+  package_name: z.string().trim().min(1, 'Package name is required').max(80).optional(),
+  initial_deposit: moneyStringSchema.optional(),
+  roi_percent: roiPercentSchema.optional(),
+  expected_return: moneyStringSchema.optional(),
+  start_date: isoDateStringSchema.optional(),
+  end_date: isoDateStringSchema.optional(),
+  status: z.enum(['pending', 'active', 'completed', 'cancelled']).optional(),
 });
 
 export const createPackageSchema = z
