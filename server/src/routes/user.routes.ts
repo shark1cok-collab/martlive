@@ -94,13 +94,13 @@ router.patch(
   requirePasswordUpdated,
   validateBody(updateProfileSchema),
   asyncHandler(async (req, res) => {
-    const { name, phone, address } = req.body;
+    const { name, phone, address, currency } = req.body;
     const { rows } = await query(
       `UPDATE users
-       SET name = $1, phone = $2, address = $3
-       WHERE id = $4
+       SET name = $1, phone = $2, address = $3, currency = COALESCE($4, currency)
+       WHERE id = $5
        RETURNING ${SAFE_USER_COLUMNS}`,
-      [name, phone || null, address || null, req.user!.id]
+      [name, phone || null, address || null, currency ?? null, req.user!.id]
     );
     res.json({ user: rows[0], message: 'Profile updated successfully.' });
   })

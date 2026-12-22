@@ -84,7 +84,7 @@ router.get(
     const dataParams = [...params, limit, offset];
     const { rows } = await query(
       `SELECT id, name, email, phone, address, username, role,
-              is_suspended, suspension_reason, must_change_password,
+              is_suspended, suspension_reason, must_change_password, currency,
               failed_login_attempts, locked_until, created_at, updated_at
        FROM users
        ${whereSql}
@@ -140,7 +140,7 @@ router.get(
 
     const dataParams = [...params, limit, offset];
     const { rows } = await query(
-      `SELECT i.id, i.user_id, u.name AS user_name, u.email AS user_email,
+      `SELECT i.id, i.user_id, u.name AS user_name, u.email AS user_email, u.currency AS user_currency,
               i.package_id, i.package_name, i.initial_deposit, i.roi_percent,
               i.expected_return, i.start_date, i.end_date, i.days_left,
               i.is_matured, i.status, i.created_at

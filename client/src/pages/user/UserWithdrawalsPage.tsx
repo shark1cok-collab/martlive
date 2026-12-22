@@ -8,6 +8,7 @@ import type { Investment, WithdrawalRequest } from '../../types';
 
 export function UserWithdrawalsPage() {
   const { user } = useAuth();
+  const userCurrency = user?.currency || 'USD';
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,14 +132,14 @@ export function UserWithdrawalsPage() {
                   <option value="">Select a matured position...</option>
                   {eligibleInvestments.map((inv) => (
                     <option key={inv.id} value={inv.id} className="bg-slate-900">
-                      {inv.package_name} — Eligible: {formatCurrency(inv.expected_return)}
+                      {inv.package_name} — Eligible: {formatCurrency(inv.expected_return, userCurrency)}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Withdrawal Amount (USD)
+                  Withdrawal Amount ({userCurrency})
                 </label>
                 <input
                   type="number"
@@ -152,7 +153,7 @@ export function UserWithdrawalsPage() {
                 />
                 {selectedInv && (
                   <p className="text-[11px] text-emerald-300 mt-1">
-                    Max eligible return: {formatCurrency(selectedInv.expected_return)}
+                    Max eligible return: {formatCurrency(selectedInv.expected_return, userCurrency)}
                   </p>
                 )}
               </div>
@@ -226,7 +227,7 @@ export function UserWithdrawalsPage() {
                   {withdrawals.map((wd) => (
                     <tr key={wd.id} className="hover:bg-white/[0.03]">
                       <td className="px-5 py-4 font-semibold text-white whitespace-nowrap">
-                        {formatCurrency(wd.amount)}
+                        {formatCurrency(wd.amount, userCurrency)}
                       </td>
                       <td className="px-5 py-4 text-xs text-slate-300">
                         <p className="font-medium text-white">{wd.bank_name}</p>

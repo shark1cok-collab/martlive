@@ -8,7 +8,7 @@ import type { AuthUser } from '../types/express';
 export const SAFE_USER_COLUMNS = `
   id, name, email, phone, address, username, role,
   is_suspended, suspension_reason, must_change_password,
-  created_at, updated_at
+  currency, created_at, updated_at
 `;
 
 export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {

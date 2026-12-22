@@ -32,6 +32,7 @@ export function UserOverviewPage() {
   if (!data) return null;
 
   const { user, summary, investments } = data;
+  const userCurrency = user.currency || 'USD';
 
   return (
     <div className="space-y-6">
@@ -55,13 +56,13 @@ export function UserOverviewPage() {
         {[
           {
             label: 'Total Deposited',
-            value: formatCurrency(summary.total_deposited),
+            value: formatCurrency(summary.total_deposited, userCurrency),
             icon: Wallet,
             color: 'text-emerald-300',
           },
           {
             label: 'Expected Return',
-            value: formatCurrency(summary.total_expected_return),
+            value: formatCurrency(summary.total_expected_return, userCurrency),
             icon: TrendingUp,
             color: 'text-cyan-300',
           },
@@ -73,7 +74,7 @@ export function UserOverviewPage() {
           },
           {
             label: 'Paid Withdrawals',
-            value: formatCurrency(summary.total_paid_withdrawals),
+            value: formatCurrency(summary.total_paid_withdrawals, userCurrency),
             icon: CheckCircle2,
             color: 'text-emerald-300',
           },
@@ -165,12 +166,14 @@ export function UserOverviewPage() {
                 {investments.map((inv) => (
                   <tr key={inv.id} className="hover:bg-white/[0.03] transition-colors">
                     <td className="px-5 py-4 font-semibold text-white">{inv.package_name}</td>
-                    <td className="px-5 py-4 text-slate-200">{formatCurrency(inv.initial_deposit)}</td>
+                    <td className="px-5 py-4 text-slate-200">
+                      {formatCurrency(inv.initial_deposit, userCurrency)}
+                    </td>
                     <td className="px-5 py-4 text-emerald-300 font-medium">
                       {Number(inv.roi_percent).toFixed(2)}%
                     </td>
                     <td className="px-5 py-4 font-semibold text-cyan-300">
-                      {formatCurrency(inv.expected_return)}
+                      {formatCurrency(inv.expected_return, userCurrency)}
                     </td>
                     <td className="px-5 py-4 text-slate-400 whitespace-nowrap">
                       {formatDate(inv.start_date)}

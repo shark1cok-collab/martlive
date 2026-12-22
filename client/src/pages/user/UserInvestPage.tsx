@@ -9,6 +9,7 @@ import type { InvestmentPackage } from '../../types';
 
 export function UserInvestPage() {
   const { user } = useAuth();
+  const userCurrency = user?.currency || 'USD';
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const preselectedId = searchParams.get('package') || '';
@@ -52,7 +53,7 @@ export function UserInvestPage() {
 
     if (!isAmountValid) {
       setError(
-        `Please enter an amount between ${formatCurrency(minNum)} and ${formatCurrency(maxNum)}.`
+        `Please enter an amount between ${formatCurrency(minNum, userCurrency)} and ${formatCurrency(maxNum, userCurrency)}.`
       );
       return;
     }
@@ -123,7 +124,7 @@ export function UserInvestPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-slate-400">
-                  {formatCurrency(pkg.min_amount)} – {formatCurrency(pkg.max_amount)}
+                  {formatCurrency(pkg.min_amount, userCurrency)} – {formatCurrency(pkg.max_amount, userCurrency)}
                 </p>
               </button>
             );
@@ -159,14 +160,14 @@ export function UserInvestPage() {
                 <div className="flex justify-between">
                   <span className="text-slate-400">Allowed Range</span>
                   <span className="text-slate-200">
-                    {formatCurrency(selectedPkg.min_amount)} – {formatCurrency(selectedPkg.max_amount)}
+                    {formatCurrency(selectedPkg.min_amount, userCurrency)} – {formatCurrency(selectedPkg.max_amount, userCurrency)}
                   </span>
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Investment Amount (USD)
+                  Investment Amount ({userCurrency})
                 </label>
                 <input
                   type="number"
@@ -187,7 +188,7 @@ export function UserInvestPage() {
                   Projected Return
                 </span>
                 <span className="font-display text-xl font-bold text-emerald-300">
-                  {calculatePreviewReturn(amount, selectedPkg.roi_percent)}
+                  {calculatePreviewReturn(amount, selectedPkg.roi_percent, userCurrency)}
                 </span>
               </div>
 

@@ -11,6 +11,7 @@ export interface AuthUser {
   is_suspended: boolean;
   suspension_reason: string | null;
   must_change_password: boolean;
+  currency: string;
   created_at: string;
   updated_at: string;
 }

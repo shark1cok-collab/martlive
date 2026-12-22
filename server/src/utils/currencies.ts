@@ -1,0 +1,28 @@
+export const SUPPORTED_CURRENCIES = [
+  'USD',
+  'GBP',
+  'ZAR',
+  'EUR',
+  'CAD',
+  'AUD',
+  'CHF',
+  'JPY',
+  'NGN',
+  'GHS',
+  'KES',
+  'INR',
+  'AED',
+  'CNY',
+  'BRL',
+  'MXN',
+  'SGD',
+  'NZD',
+  'SEK',
+  'NOK',
+  'DKK',
+  'HKD',
+  'PLN',
+  'TRY',
+] as const;
+
+export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];

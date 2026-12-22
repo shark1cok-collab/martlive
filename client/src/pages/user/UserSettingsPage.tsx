@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { User as UserIcon, Lock, Save } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
+import { CURRENCY_OPTIONS } from '../../utils/format';
 import { Alert, GlassCard } from '../../components/ui';
 import type { User } from '../../types';
 
@@ -12,6 +13,7 @@ export function UserSettingsPage() {
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [address, setAddress] = useState(user?.address || '');
+  const [currency, setCurrency] = useState(user?.currency || 'USD');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -33,6 +35,7 @@ export function UserSettingsPage() {
         name,
         phone,
         address,
+        currency,
       });
       setUser(res.user);
       setProfileMsg({ type: 'success', text: res.message });
@@ -125,6 +128,22 @@ export function UserSettingsPage() {
                 className="glass-input"
                 placeholder="Your residential address"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                Display Currency
+              </label>
+              <select
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+                className="glass-input"
+              >
+                {CURRENCY_OPTIONS.map((c) => (
+                  <option key={c.code} value={c.code} className="bg-slate-900">
+                    {c.symbol} — {c.label}
+                  </option>
+                ))}
+              </select>
             </div>
             <button type="submit" disabled={profileSaving} className="btn-primary">
               <Save className="h-4 w-4" />

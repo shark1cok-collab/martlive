@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { passwordSchema } from './auth';
+import { SUPPORTED_CURRENCIES } from '../utils/currencies';
 
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120),
   phone: z.string().trim().max(40).optional().nullable(),
   address: z.string().trim().max(500).optional().nullable(),
+  currency: z.enum(SUPPORTED_CURRENCIES).optional(),
 });
 
 export const createAdminSchema = z.object({

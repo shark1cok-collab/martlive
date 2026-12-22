@@ -1,16 +1,24 @@
-import React, { useEffect, useState } from 'react';
-import { Calculator, Pencil, Plus, Search } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Calculator, Loader2, Pencil, Plus, Search, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
-import { formatCurrency, formatDate } from '../../utils/format';
+import { CURRENCY_OPTIONS, formatCurrency, formatDate } from '../../utils/format';
 import { Alert, GlassCard, LoadingScreen, Modal, StatusBadge } from '../../components/ui';
 import type {
   Investment,
   InvestmentPackage,
   InvestmentStatus,
   PaginatedResponse,
-  User,
 } from '../../types';
+
+interface AvailableUserOption {
+  id: string;
+  name: string;
+  email: string;
+  username: string;
+  role: string;
+  currency: string;
+}
 
 function toDateInputValue(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -43,6 +51,7 @@ interface PortfolioFormState {
   start_date: string;
   end_date: string;
   status: InvestmentStatus;
+  currency: string;
 }
 
 const emptyForm = (): PortfolioFormState => {
@@ -57,6 +66,7 @@ const emptyForm = (): PortfolioFormState => {
     start_date: today,
     end_date: addDaysToDateInput(today, 30),
     status: 'active',
+    currency: 'USD',
   };
 };
 
@@ -73,10 +83,18 @@ export function AdminInvestmentsPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  // Reference lists for super admin modal
-  const [usersList, setUsersList] = useState<User[]>([]);
+  // Packages reference list for super admin modal
   const [packagesList, setPackagesList] = useState<InvestmentPackage[]>([]);
-  const [optionsLoaded, setOptionsLoaded] = useState(false);
+  const [packagesLoaded, setPackagesLoaded] = useState(false);
+
+  // Searchable available users (users WITHOUT any investment portfolio)
+  const [userQuery, setUserQuery] = useState('');
+  const [availableUsers, setAvailableUsers] = useState<AvailableUserOption[]>([]);
+  const [availableTotal, setAvailableTotal] = useState(0);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [selectedUserOption, setSelectedUserOption] = useState<AvailableUserOption | null>(null);
+  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const userPickerRef = useRef<HTMLDivElement>(null);
 
   // Add / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -102,20 +120,53 @@ export function AdminInvestmentsPage() {
     }
   };
 
-  const ensureReferenceOptions = async () => {
-    if (!isSuperAdmin || optionsLoaded) return;
+  const ensurePackages = async () => {
+    if (!isSuperAdmin || packagesLoaded) return;
     try {
-      const [usersRes, pkgRes] = await Promise.all([
-        api.get<PaginatedResponse<User>>('/admin/users?page=1&limit=100'),
-        api.get<{ items: InvestmentPackage[] }>('/super-admin/packages'),
-      ]);
-      setUsersList(usersRes.items);
+      const pkgRes = await api.get<{ items: InvestmentPackage[] }>('/super-admin/packages');
       setPackagesList(pkgRes.items);
-      setOptionsLoaded(true);
+      setPackagesLoaded(true);
     } catch (err) {
-      setModalError((err as Error).message || 'Failed to load users or packages.');
+      setModalError((err as Error).message || 'Failed to load packages.');
     }
   };
+
+  const fetchAvailableUsers = async (q: string) => {
+    if (!isSuperAdmin) return;
+    setLoadingUsers(true);
+    try {
+      const res = await api.get<{ items: AvailableUserOption[]; total: number }>(
+        `/super-admin/users/available-for-portfolio?limit=50&search=${encodeURIComponent(q)}`
+      );
+      setAvailableUsers(res.items);
+      setAvailableTotal(res.total);
+    } catch (err) {
+      setModalError((err as Error).message || 'Failed to search available users.');
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
+
+  // Debounced search for available users while the Create modal is open
+  useEffect(() => {
+    if (!modalOpen || editingInvestment) return;
+    const timer = window.setTimeout(() => {
+      void fetchAvailableUsers(userQuery);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [modalOpen, editingInvestment, userQuery]);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!userDropdownOpen) return;
+    const onClick = (e: MouseEvent) => {
+      if (userPickerRef.current && !userPickerRef.current.contains(e.target as Node)) {
+        setUserDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, [userDropdownOpen]);
 
   useEffect(() => {
     void loadInvestments(page, search, statusFilter);
@@ -141,14 +192,20 @@ export function AdminInvestmentsPage() {
   const openCreateModal = async () => {
     setEditingInvestment(null);
     setForm(emptyForm());
+    setSelectedUserOption(null);
+    setUserQuery('');
+    setUserDropdownOpen(false);
     setManualExpectedReturn(false);
     setModalError('');
     setModalOpen(true);
-    await ensureReferenceOptions();
+    await ensurePackages();
   };
 
   const openEditModal = async (inv: Investment) => {
     setEditingInvestment(inv);
+    setSelectedUserOption(null);
+    setUserQuery('');
+    setUserDropdownOpen(false);
     const depositStr = Number(inv.initial_deposit).toFixed(2);
     const roiStr = Number(inv.roi_percent).toFixed(2);
     const expectedStr = Number(inv.expected_return).toFixed(2);
@@ -163,11 +220,23 @@ export function AdminInvestmentsPage() {
       start_date: toDateInputValue(inv.start_date),
       end_date: toDateInputValue(inv.end_date),
       status: inv.status,
+      currency: inv.user_currency || 'USD',
     });
     setManualExpectedReturn(calc !== '' && expectedStr !== calc);
     setModalError('');
     setModalOpen(true);
-    await ensureReferenceOptions();
+    await ensurePackages();
+  };
+
+  const handleSelectAvailableUser = (opt: AvailableUserOption) => {
+    setSelectedUserOption(opt);
+    setForm((prev) => ({
+      ...prev,
+      user_id: opt.id,
+      currency: opt.currency || 'USD',
+    }));
+    setUserQuery('');
+    setUserDropdownOpen(false);
   };
 
   const handlePackageSelect = (packageId: string) => {
@@ -252,6 +321,7 @@ export function AdminInvestmentsPage() {
         start_date: `${form.start_date}T00:00:00.000Z`,
         end_date: `${form.end_date}T23:59:59.000Z`,
         status: form.status,
+        currency: form.currency,
       };
 
       if (editingInvestment) {
@@ -259,10 +329,19 @@ export function AdminInvestmentsPage() {
           `/super-admin/investments/${editingInvestment.id}`,
           payload
         );
+        // Sync updated user_currency across any rows belonging to the same user
         setItems((prev) =>
-          prev.map((inv) => (inv.id === editingInvestment.id ? res.investment : inv))
+          prev.map((inv) => {
+            if (inv.id === editingInvestment.id) return res.investment;
+            if (inv.user_id === res.investment.user_id) {
+              return { ...inv, user_currency: res.investment.user_currency };
+            }
+            return inv;
+          })
         );
-        setSuccess(`Updated investment portfolio for ${res.investment.user_name || 'investor'}.`);
+        setSuccess(
+          `Updated investment portfolio for ${res.investment.user_name || 'investor'} (User currency: ${res.investment.user_currency || 'USD'}).`
+        );
       } else {
         const res = await api.post<{ investment: Investment }>(
           '/super-admin/investments',
@@ -270,7 +349,9 @@ export function AdminInvestmentsPage() {
         );
         setItems((prev) => [res.investment, ...prev]);
         setTotal((prev) => prev + 1);
-        setSuccess(`Added investment portfolio for ${res.investment.user_name || 'investor'}.`);
+        setSuccess(
+          `Added investment portfolio for ${res.investment.user_name || 'investor'} (User currency: ${res.investment.user_currency || 'USD'}).`
+        );
       }
 
       setModalOpen(false);
@@ -288,8 +369,8 @@ export function AdminInvestmentsPage() {
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Investments</h2>
           <p className="text-sm text-slate-400 mt-1">
             {isSuperAdmin
-              ? 'Assign investment portfolios to users, edit deposits and terms, and update lifecycle statuses.'
-              : 'Read-only view of all investor allocations and maturity countdowns.'}
+              ? 'Admin figures are displayed in USD ($). Assign portfolios, edit deposits/terms, and set each user’s display currency.'
+              : 'Read-only view of all investor allocations and maturity countdowns (USD).'}
           </p>
         </div>
 
@@ -347,8 +428,8 @@ export function AdminInvestmentsPage() {
                   <tr>
                     <th className="px-5 py-3.5">Investor</th>
                     <th className="px-5 py-3.5">Package</th>
-                    <th className="px-5 py-3.5">Deposit</th>
-                    <th className="px-5 py-3.5">Expected Return</th>
+                    <th className="px-5 py-3.5">Deposit (USD)</th>
+                    <th className="px-5 py-3.5">Expected Return (USD)</th>
                     <th className="px-5 py-3.5">Dates</th>
                     <th className="px-5 py-3.5">Days Left</th>
                     <th className="px-5 py-3.5">Status</th>
@@ -359,7 +440,14 @@ export function AdminInvestmentsPage() {
                   {items.map((inv) => (
                     <tr key={inv.id} className="hover:bg-white/[0.03]">
                       <td className="px-5 py-4">
-                        <p className="font-semibold text-white">{inv.user_name}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-semibold text-white">{inv.user_name}</p>
+                          {inv.user_currency && inv.user_currency !== 'USD' && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-400/25">
+                              {inv.user_currency}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-slate-400">{inv.user_email}</p>
                       </td>
                       <td className="px-5 py-4">
@@ -459,32 +547,114 @@ export function AdminInvestmentsPage() {
         <form onSubmit={handleSave} className="space-y-4">
           {modalError && <Alert variant="error">{modalError}</Alert>}
 
+          {/* Investor Selector */}
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1.5">
               Investor (User) <span className="text-rose-400">*</span>
             </label>
-            <select
-              required
-              value={form.user_id}
-              onChange={(e) => setForm((prev) => ({ ...prev, user_id: e.target.value }))}
-              className="glass-input"
-            >
-              <option value="" className="bg-slate-900">
-                Select a user...
-              </option>
-              {editingInvestment &&
-                form.user_id &&
-                !usersList.some((u) => u.id === form.user_id) && (
-                  <option value={form.user_id} className="bg-slate-900">
-                    {editingInvestment.user_name} ({editingInvestment.user_email})
-                  </option>
+
+            {editingInvestment ? (
+              <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5">
+                <p className="text-sm font-semibold text-white">{editingInvestment.user_name}</p>
+                <p className="text-xs text-slate-400">{editingInvestment.user_email}</p>
+              </div>
+            ) : (
+              <div ref={userPickerRef} className="relative">
+                {selectedUserOption ? (
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-500/10 border border-emerald-400/35 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">
+                        {selectedUserOption.name}
+                      </p>
+                      <p className="text-xs text-slate-300 truncate">
+                        {selectedUserOption.email} · @{selectedUserOption.username}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedUserOption(null);
+                        setForm((prev) => ({ ...prev, user_id: '', currency: 'USD' }));
+                        setUserDropdownOpen(true);
+                      }}
+                      className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+                      title="Change selected user"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={userQuery}
+                        onFocus={() => setUserDropdownOpen(true)}
+                        onChange={(e) => {
+                          setUserQuery(e.target.value);
+                          setUserDropdownOpen(true);
+                        }}
+                        className="glass-input pl-9 pr-9"
+                        placeholder="Search users without portfolio (name, email, username)..."
+                      />
+                      {loadingUsers && (
+                        <Loader2 className="h-4 w-4 text-emerald-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                      )}
+                    </div>
+
+                    {userDropdownOpen && (
+                      <div className="absolute z-20 mt-1.5 w-full rounded-xl border border-white/15 bg-slate-950/95 backdrop-blur-xl shadow-2xl overflow-hidden">
+                        <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+                          <span>Users without an investment portfolio</span>
+                          <span>
+                            {availableUsers.length}
+                            {availableTotal > availableUsers.length
+                              ? ` of ${availableTotal}`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.06]">
+                          {loadingUsers && availableUsers.length === 0 ? (
+                            <div className="px-3.5 py-4 text-xs text-slate-400 text-center">
+                              Searching users...
+                            </div>
+                          ) : availableUsers.length === 0 ? (
+                            <div className="px-3.5 py-4 text-xs text-slate-400 text-center">
+                              No matching users without a portfolio found.
+                            </div>
+                          ) : (
+                            availableUsers.map((u) => (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => handleSelectAvailableUser(u)}
+                                className="w-full text-left px-3.5 py-2.5 hover:bg-white/[0.08] transition flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-white truncate">
+                                    {u.name}
+                                  </p>
+                                  <p className="text-xs text-slate-400 truncate">
+                                    {u.email} · @{u.username}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 border border-white/10">
+                                  {u.currency || 'USD'}
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
-              {usersList.map((u) => (
-                <option key={u.id} value={u.id} className="bg-slate-900">
-                  {u.name} ({u.email})
-                </option>
-              ))}
-            </select>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Only users who do not currently have an investment portfolio are shown.
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
@@ -526,7 +696,7 @@ export function AdminInvestmentsPage() {
           <div className="grid sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Deposit ($) <span className="text-rose-400">*</span>
+                Deposit (USD $) <span className="text-rose-400">*</span>
               </label>
               <input
                 type="number"
@@ -587,7 +757,7 @@ export function AdminInvestmentsPage() {
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-4">
+          <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 Start Date <span className="text-rose-400">*</span>
@@ -613,7 +783,9 @@ export function AdminInvestmentsPage() {
                 className="glass-input"
               />
             </div>
+          </div>
 
+          <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 Status
@@ -630,6 +802,26 @@ export function AdminInvestmentsPage() {
                 <option value="completed" className="bg-slate-900">completed</option>
                 <option value="cancelled" className="bg-slate-900">cancelled</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                User Display Currency
+              </label>
+              <select
+                value={form.currency}
+                onChange={(e) => setForm((prev) => ({ ...prev, currency: e.target.value }))}
+                className="glass-input"
+              >
+                {CURRENCY_OPTIONS.map((c) => (
+                  <option key={c.code} value={c.code} className="bg-slate-900">
+                    {c.symbol} — {c.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Admin dashboard stays in USD ($); the investor sees their dashboard in this currency.
+              </p>
             </div>
           </div>
 

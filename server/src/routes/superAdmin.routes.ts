@@ -388,8 +388,49 @@ router.patch(
   })
 );
 
+// GET /api/super-admin/users/available-for-portfolio
+// Returns only users who do NOT have any investment portfolio yet, with search support.
+router.get(
+  '/users/available-for-portfolio',
+  validateQuery(paginationQuerySchema),
+  asyncHandler(async (req, res) => {
+    const search = String(req.query.search || '').trim();
+    const limit = Math.min(Number(req.query.limit) || 50, 100);
+
+    const whereParts: string[] = [
+      `NOT EXISTS (SELECT 1 FROM investments i WHERE i.user_id = u.id)`,
+    ];
+    const params: unknown[] = [];
+
+    if (search) {
+      params.push(`%${search}%`);
+      const p = `$${params.length}`;
+      whereParts.push(`(u.name ILIKE ${p} OR u.email ILIKE ${p} OR u.username ILIKE ${p})`);
+    }
+
+    const whereSql = `WHERE ${whereParts.join(' AND ')}`;
+    params.push(limit);
+
+    const { rows } = await query(
+      `SELECT u.id, u.name, u.email, u.username, u.role, u.currency, u.created_at
+       FROM users u
+       ${whereSql}
+       ORDER BY u.name ASC, u.created_at DESC
+       LIMIT $${params.length}`,
+      params
+    );
+
+    const countRes = await query<{ total: number }>(
+      `SELECT COUNT(*)::INTEGER AS total FROM users u ${whereSql}`,
+      params.slice(0, -1)
+    );
+
+    res.json({ items: rows, total: countRes.rows[0].total });
+  })
+);
+
 const ENRICHED_INVESTMENT_SELECT = `
-  SELECT i.id, i.user_id, u.name AS user_name, u.email AS user_email,
+  SELECT i.id, i.user_id, u.name AS user_name, u.email AS user_email, u.currency AS user_currency,
          i.package_id, i.package_name, i.initial_deposit, i.roi_percent,
          i.expected_return, i.start_date, i.end_date, i.days_left,
          i.is_matured, i.status, i.created_at
@@ -411,6 +452,7 @@ router.post(
       start_date,
       end_date,
       status,
+      currency,
     } = req.body;
 
     const userRes = await query(`SELECT id FROM users WHERE id = $1 LIMIT 1`, [user_id]);
@@ -435,47 +477,59 @@ router.post(
     const finalExpectedReturn =
       expected_return ?? calculateExpectedReturn(initial_deposit, roi_percent);
 
-    const inserted = await query<{ id: string }>(
-      `INSERT INTO investments (
-         user_id, package_id, package_name, initial_deposit, roi_percent,
-         expected_return, start_date, end_date, status
-       )
-       VALUES ($1, $2, $3, $4::NUMERIC(14,2), $5::NUMERIC(6,2), $6::NUMERIC(14,2), $7::TIMESTAMPTZ, $8::TIMESTAMPTZ, $9)
-       RETURNING id`,
-      [
-        user_id,
-        cleanPackageId,
-        package_name,
-        initial_deposit,
-        roi_percent,
-        finalExpectedReturn,
-        new Date(startMs).toISOString(),
-        new Date(endMs).toISOString(),
-        status,
-      ]
-    );
+    const createdId = await withTransaction(async (client) => {
+      if (currency) {
+        await client.query(`UPDATE users SET currency = $1 WHERE id = $2`, [currency, user_id]);
+      }
+
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO investments (
+           user_id, package_id, package_name, initial_deposit, roi_percent,
+           expected_return, start_date, end_date, status
+         )
+         VALUES ($1, $2, $3, $4::NUMERIC(14,2), $5::NUMERIC(6,2), $6::NUMERIC(14,2), $7::TIMESTAMPTZ, $8::TIMESTAMPTZ, $9)
+         RETURNING id`,
+        [
+          user_id,
+          cleanPackageId,
+          package_name,
+          initial_deposit,
+          roi_percent,
+          finalExpectedReturn,
+          new Date(startMs).toISOString(),
+          new Date(endMs).toISOString(),
+          status,
+        ]
+      );
+
+      await logAuditAction(
+        {
+          actorId: req.user!.id,
+          action: 'INVESTMENT_CREATED',
+          tableName: 'investments',
+          recordId: inserted.rows[0].id,
+          details: {
+            user_id,
+            package_id: cleanPackageId,
+            package_name,
+            initial_deposit,
+            roi_percent,
+            expected_return: finalExpectedReturn,
+            start_date: new Date(startMs).toISOString(),
+            end_date: new Date(endMs).toISOString(),
+            status,
+            currency,
+          },
+        },
+        client
+      );
+
+      return inserted.rows[0].id;
+    });
 
     const enrichedRes = await query(`${ENRICHED_INVESTMENT_SELECT} WHERE i.id = $1 LIMIT 1`, [
-      inserted.rows[0].id,
+      createdId,
     ]);
-
-    await logAuditAction({
-      actorId: req.user!.id,
-      action: 'INVESTMENT_CREATED',
-      tableName: 'investments',
-      recordId: inserted.rows[0].id,
-      details: {
-        user_id,
-        package_id: cleanPackageId,
-        package_name,
-        initial_deposit,
-        roi_percent,
-        expected_return: finalExpectedReturn,
-        start_date: new Date(startMs).toISOString(),
-        end_date: new Date(endMs).toISOString(),
-        status,
-      },
-    });
 
     res.status(201).json({ investment: enrichedRes.rows[0] });
   })
@@ -538,57 +592,69 @@ router.patch(
 
     const nextStatus = req.body.status ?? curr.status;
 
-    await query(
-      `UPDATE investments
-       SET user_id = $1,
-           package_id = $2,
-           package_name = $3,
-           initial_deposit = $4::NUMERIC(14,2),
-           roi_percent = $5::NUMERIC(6,2),
-           expected_return = $6::NUMERIC(14,2),
-           start_date = $7::TIMESTAMPTZ,
-           end_date = $8::TIMESTAMPTZ,
-           status = $9
-       WHERE id = $10`,
-      [
-        nextUserId,
-        nextPackageId,
-        nextPackageName,
-        nextDeposit,
-        nextRoi,
-        nextExpectedReturn,
-        nextStartDate,
-        nextEndDate,
-        nextStatus,
-        invId,
-      ]
-    );
+    await withTransaction(async (client) => {
+      if (req.body.currency) {
+        await client.query(`UPDATE users SET currency = $1 WHERE id = $2`, [
+          req.body.currency,
+          nextUserId,
+        ]);
+      }
+
+      await client.query(
+        `UPDATE investments
+         SET user_id = $1,
+             package_id = $2,
+             package_name = $3,
+             initial_deposit = $4::NUMERIC(14,2),
+             roi_percent = $5::NUMERIC(6,2),
+             expected_return = $6::NUMERIC(14,2),
+             start_date = $7::TIMESTAMPTZ,
+             end_date = $8::TIMESTAMPTZ,
+             status = $9
+         WHERE id = $10`,
+        [
+          nextUserId,
+          nextPackageId,
+          nextPackageName,
+          nextDeposit,
+          nextRoi,
+          nextExpectedReturn,
+          nextStartDate,
+          nextEndDate,
+          nextStatus,
+          invId,
+        ]
+      );
+
+      await logAuditAction(
+        {
+          actorId: req.user!.id,
+          action: 'INVESTMENT_UPDATED',
+          tableName: 'investments',
+          recordId: invId,
+          details: {
+            previous: {
+              user_id: curr.user_id,
+              package_id: curr.package_id,
+              package_name: curr.package_name,
+              initial_deposit: curr.initial_deposit,
+              roi_percent: curr.roi_percent,
+              expected_return: curr.expected_return,
+              start_date: curr.start_date,
+              end_date: curr.end_date,
+              status: curr.status,
+            },
+            updated: req.body,
+            effective_expected_return: nextExpectedReturn,
+          },
+        },
+        client
+      );
+    });
 
     const enrichedRes = await query(`${ENRICHED_INVESTMENT_SELECT} WHERE i.id = $1 LIMIT 1`, [
       invId,
     ]);
-
-    await logAuditAction({
-      actorId: req.user!.id,
-      action: 'INVESTMENT_UPDATED',
-      tableName: 'investments',
-      recordId: invId,
-      details: {
-        previous: {
-          user_id: curr.user_id,
-          package_id: curr.package_id,
-          package_name: curr.package_name,
-          initial_deposit: curr.initial_deposit,
-          roi_percent: curr.roi_percent,
-          expected_return: curr.expected_return,
-          start_date: curr.start_date,
-          end_date: curr.end_date,
-          status: curr.status,
-        },
-        updated: req.body,
-        effective_expected_return: nextExpectedReturn,
-      },
-    });
 
     res.json({ investment: enrichedRes.rows[0] });
   })

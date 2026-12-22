@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SUPPORTED_CURRENCIES } from '../utils/currencies';
 
 const moneyStringSchema = z
   .union([z.string(), z.number()])
@@ -40,6 +41,7 @@ export const adminCreateInvestmentSchema = z.object({
   start_date: isoDateStringSchema,
   end_date: isoDateStringSchema,
   status: z.enum(['pending', 'active', 'completed', 'cancelled']).default('active'),
+  currency: z.enum(SUPPORTED_CURRENCIES).optional(),
 });
 
 export const adminUpdateInvestmentSchema = z.object({
@@ -52,6 +54,7 @@ export const adminUpdateInvestmentSchema = z.object({
   start_date: isoDateStringSchema.optional(),
   end_date: isoDateStringSchema.optional(),
   status: z.enum(['pending', 'active', 'completed', 'cancelled']).optional(),
+  currency: z.enum(SUPPORTED_CURRENCIES).optional(),
 });
 
 export const createPackageSchema = z

@@ -11,6 +11,7 @@ export interface User {
   is_suspended: boolean;
   suspension_reason: string | null;
   must_change_password: boolean;
+  currency?: string;
   failed_login_attempts?: number;
   locked_until?: string | null;
   created_at: string;
@@ -37,6 +38,7 @@ export interface Investment {
   user_id?: string;
   user_name?: string;
   user_email?: string;
+  user_currency?: string;
   package_id: string | null;
   package_name: string;
   initial_deposit: string;
