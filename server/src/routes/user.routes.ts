@@ -216,7 +216,7 @@ router.get(
   })
 );
 
-// POST /api/user/withdrawals (transactional, matured-only, blocked if suspended)
+// POST /api/user/withdrawals (transactional, allows active & matured portfolios, blocked if suspended)
 router.post(
   '/withdrawals',
   requirePasswordUpdated,
@@ -243,10 +243,10 @@ router.post(
 
       const inv = invRes.rows[0];
 
-      if (!inv.is_matured) {
+      if (inv.status === 'cancelled') {
         throw new ApiError(
           400,
-          'This investment has not matured yet. Withdrawals are only allowed after the maturity date.'
+          'Withdrawals cannot be requested for a cancelled investment.'
         );
       }
 
@@ -269,7 +269,7 @@ router.post(
       if (requestedCents > maxCents) {
         throw new ApiError(
           400,
-          `Requested amount exceeds the eligible matured return ($${inv.expected_return}).`
+          `Requested amount exceeds the expected return ($${inv.expected_return}).`
         );
       }
 

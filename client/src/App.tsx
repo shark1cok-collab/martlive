@@ -24,6 +24,7 @@ import { UserSettingsPage } from './pages/user/UserSettingsPage';
 // Admin & Super Admin Pages
 import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
+import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage';
 import { AdminInvestmentsPage } from './pages/admin/AdminInvestmentsPage';
 import { AdminWithdrawalsPage } from './pages/admin/AdminWithdrawalsPage';
 import { AdminTicketsPage } from './pages/admin/AdminTicketsPage';
@@ -77,6 +78,14 @@ export function App() {
           >
             <Route index element={<AdminOverviewPage />} />
             <Route path="users" element={<AdminUsersPage />} />
+            <Route
+              path="users/:id"
+              element={
+                <ProtectedRoute allowedRoles={['super_admin']}>
+                  <AdminUserDetailPage />
+                </ProtectedRoute>
+              }
+            />
             <Route path="investments" element={<AdminInvestmentsPage />} />
             <Route path="withdrawals" element={<AdminWithdrawalsPage />} />
             <Route path="tickets" element={<AdminTicketsPage />} />

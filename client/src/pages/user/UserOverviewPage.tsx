@@ -126,12 +126,12 @@ export function UserOverviewPage() {
           <div>
             <h3 className="font-display text-lg font-semibold text-white">Investment Portfolio</h3>
             <p className="text-xs text-slate-400">
-              Days left until withdrawal eligibility are calculated dynamically in real time.
+              Days left until maturity are calculated dynamically in real time.
             </p>
           </div>
-          {summary.matured_ready_count > 0 && (
+          {investments.some((inv) => inv.status !== 'cancelled' && !inv.has_active_withdrawal) && (
             <Link to="/dashboard/withdrawals" className="text-xs font-semibold text-emerald-300 hover:underline">
-              {summary.matured_ready_count} matured position(s) ready to withdraw →
+              Request withdrawal →
             </Link>
           )}
         </div>

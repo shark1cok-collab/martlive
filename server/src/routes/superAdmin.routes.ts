@@ -292,8 +292,91 @@ router.delete(
 );
 
 // ============================================================
-// 3. USER SUSPENSION / UNSUSPENSION
+// 3. USER DETAIL OVERVIEW & SUSPENSION / UNSUSPENSION
 // ============================================================
+router.get(
+  '/users/:id/overview',
+  validateParams(uuidParamSchema),
+  asyncHandler(async (req, res) => {
+    const targetId = req.params.id;
+
+    const userRes = await query(
+      `SELECT ${SAFE_USER_COLUMNS} FROM users WHERE id = $1 LIMIT 1`,
+      [targetId]
+    );
+    if (userRes.rows.length === 0) {
+      throw new ApiError(404, 'User not found.');
+    }
+
+    const [investmentsRes, withdrawalsRes, ticketsRes] = await Promise.all([
+      query(
+        `SELECT i.id, i.user_id, i.package_id, i.package_name, i.initial_deposit,
+                i.roi_percent, i.expected_return, i.start_date, i.end_date,
+                i.status, i.days_left, i.is_matured, i.created_at,
+                EXISTS (
+                  SELECT 1 FROM withdrawal_requests w
+                  WHERE w.investment_id = i.id
+                    AND w.status IN ('pending', 'approved', 'paid')
+                ) AS has_active_withdrawal
+         FROM investments_with_days_left i
+         WHERE i.user_id = $1
+         ORDER BY i.created_at DESC`,
+        [targetId]
+      ),
+      query(
+        `SELECT id, investment_id, amount, bank_name, account_name, account_number,
+                status, admin_note, created_at, processed_at
+         FROM withdrawal_requests
+         WHERE user_id = $1
+         ORDER BY created_at DESC`,
+        [targetId]
+      ),
+      query(
+        `SELECT COUNT(*)::INTEGER AS open_count
+         FROM support_tickets
+         WHERE user_id = $1 AND status IN ('open', 'in_progress')`,
+        [targetId]
+      ),
+    ]);
+
+    let totalDepositedCents = 0n;
+    let totalExpectedCents = 0n;
+    let activeCount = 0;
+    let maturedCount = 0;
+
+    for (const inv of investmentsRes.rows) {
+      if (inv.status !== 'cancelled') {
+        const dep = parseFloat(inv.initial_deposit || '0');
+        const exp = parseFloat(inv.expected_return || '0');
+        totalDepositedCents += BigInt(Math.round(dep * 100));
+        totalExpectedCents += BigInt(Math.round(exp * 100));
+      }
+      if (inv.status === 'active') activeCount++;
+      if (inv.is_matured && !inv.has_active_withdrawal) maturedCount++;
+    }
+
+    const totalWithdrawnCents = withdrawalsRes.rows
+      .filter((w) => w.status === 'paid')
+      .reduce((sum, w) => sum + BigInt(Math.round(parseFloat(w.amount || '0') * 100)), 0n);
+
+    const fmt = (cents: bigint) => `${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`;
+
+    res.json({
+      user: userRes.rows[0],
+      summary: {
+        total_deposited: fmt(totalDepositedCents),
+        total_expected_return: fmt(totalExpectedCents),
+        total_paid_withdrawals: fmt(totalWithdrawnCents),
+        active_investments: activeCount,
+        matured_ready_count: maturedCount,
+        open_tickets: ticketsRes.rows[0]?.open_count ?? 0,
+      },
+      investments: investmentsRes.rows,
+      withdrawals: withdrawalsRes.rows,
+    });
+  })
+);
+
 router.patch(
   '/users/:id/suspend',
   validateParams(uuidParamSchema),

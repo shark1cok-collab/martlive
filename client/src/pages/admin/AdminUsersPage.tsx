@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Search, ShieldBan, ShieldCheck } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Eye, Search, ShieldBan, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../utils/format';
@@ -7,6 +8,7 @@ import { Alert, GlassCard, LoadingScreen, Modal, StatusBadge } from '../../compo
 import type { PaginatedResponse, User } from '../../types';
 
 export function AdminUsersPage() {
+  const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role === 'super_admin';
 
@@ -76,7 +78,7 @@ export function AdminUsersPage() {
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Users Directory</h2>
           <p className="text-sm text-slate-400 mt-1">
             {isSuperAdmin
-              ? 'View all users and manage account suspensions.'
+              ? 'Click any user to view their full dashboard in their currency, or manage suspensions.'
               : 'Read-only directory of registered platform users.'}
           </p>
         </div>
@@ -119,7 +121,17 @@ export function AdminUsersPage() {
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
                   {items.map((u) => (
-                    <tr key={u.id} className="hover:bg-white/[0.03]">
+                    <tr
+                      key={u.id}
+                      onClick={() => {
+                        if (isSuperAdmin) navigate(`/admin/users/${u.id}`);
+                      }}
+                      className={
+                        isSuperAdmin
+                          ? 'hover:bg-white/[0.06] cursor-pointer transition-colors'
+                          : 'hover:bg-white/[0.03]'
+                      }
+                    >
                       <td className="px-5 py-4">
                         <p className="font-semibold text-white">{u.name}</p>
                         <p className="text-xs text-slate-400">
@@ -152,26 +164,39 @@ export function AdminUsersPage() {
                       </td>
                       {isSuperAdmin && (
                         <td className="px-5 py-4 text-right">
-                          {u.id !== currentUser?.id && (
+                          <div className="inline-flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => {
-                                setTargetUser(u);
-                                setReason(u.suspension_reason || '');
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/admin/users/${u.id}`);
                               }}
-                              className={u.is_suspended ? 'btn-secondary py-1.5 px-3 text-xs' : 'btn-danger py-1.5 px-3 text-xs'}
+                              className="btn-secondary py-1.5 px-3 text-xs"
                             >
-                              {u.is_suspended ? (
-                                <>
-                                  <ShieldCheck className="h-3.5 w-3.5" /> Unsuspend
-                                </>
-                              ) : (
-                                <>
-                                  <ShieldBan className="h-3.5 w-3.5" /> Suspend
-                                </>
-                              )}
+                              <Eye className="h-3.5 w-3.5" /> View
                             </button>
-                          )}
+                            {u.id !== currentUser?.id && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setTargetUser(u);
+                                  setReason(u.suspension_reason || '');
+                                }}
+                                className={u.is_suspended ? 'btn-secondary py-1.5 px-3 text-xs' : 'btn-danger py-1.5 px-3 text-xs'}
+                              >
+                                {u.is_suspended ? (
+                                  <>
+                                    <ShieldCheck className="h-3.5 w-3.5" /> Unsuspend
+                                  </>
+                                ) : (
+                                  <>
+                                    <ShieldBan className="h-3.5 w-3.5" /> Suspend
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>

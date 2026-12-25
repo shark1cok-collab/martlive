@@ -43,7 +43,7 @@ export function UserWithdrawalsPage() {
   }, []);
 
   const eligibleInvestments = investments.filter(
-    (inv) => inv.is_matured && !inv.has_active_withdrawal
+    (inv) => inv.status !== 'cancelled' && !inv.has_active_withdrawal
   );
   const selectedInv = eligibleInvestments.find((i) => i.id === investmentId);
 
@@ -87,7 +87,7 @@ export function UserWithdrawalsPage() {
       <div>
         <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Withdrawals</h2>
         <p className="text-sm text-slate-400 mt-1">
-          Request bank payouts for matured investments and monitor review statuses.
+          Request bank payouts from your investment portfolio and monitor review statuses.
         </p>
       </div>
 
@@ -111,17 +111,17 @@ export function UserWithdrawalsPage() {
           ) : eligibleInvestments.length === 0 ? (
             <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center space-y-2">
               <Clock className="h-6 w-6 text-amber-300 mx-auto" />
-              <p className="text-sm font-medium text-white">No Matured Investments Available</p>
+              <p className="text-sm font-medium text-white">No Eligible Investments Available</p>
               <p className="text-xs text-slate-400">
-                Withdrawals become eligible once an investment passes its maturity date and has no
-                active withdrawal request.
+                You need an active or matured investment without an existing pending, approved, or
+                paid withdrawal request to submit a new payout request.
               </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Matured Investment
+                  Investment Portfolio
                 </label>
                 <select
                   required
@@ -129,10 +129,10 @@ export function UserWithdrawalsPage() {
                   onChange={(e) => handleSelectInvestment(e.target.value)}
                   className="glass-input"
                 >
-                  <option value="">Select a matured position...</option>
+                  <option value="">Select an investment position...</option>
                   {eligibleInvestments.map((inv) => (
                     <option key={inv.id} value={inv.id} className="bg-slate-900">
-                      {inv.package_name} — Eligible: {formatCurrency(inv.expected_return, userCurrency)}
+                      {inv.package_name} ({inv.is_matured ? 'Matured' : `${inv.days_left}d left`}) — {formatCurrency(inv.expected_return, userCurrency)}
                     </option>
                   ))}
                 </select>
@@ -153,7 +153,10 @@ export function UserWithdrawalsPage() {
                 />
                 {selectedInv && (
                   <p className="text-[11px] text-emerald-300 mt-1">
-                    Max eligible return: {formatCurrency(selectedInv.expected_return, userCurrency)}
+                    Max available return: {formatCurrency(selectedInv.expected_return, userCurrency)}
+                    {!selectedInv.is_matured && (
+                      <span className="text-amber-300"> · Early withdrawal ({selectedInv.days_left} day(s) before maturity)</span>
+                    )}
                   </p>
                 )}
               </div>
